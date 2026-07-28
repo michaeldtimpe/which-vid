@@ -16,10 +16,26 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 
-PROFILE_NAME = "Plex (Synology NAS) -> Apple TV 4K -> Sonos (Dolby-friendly)"
+PROFILE_NAME = "Plex (Synology NAS, no HW transcode) -> Apple TV 4K -> Sonos — 1080p-first"
 
 RES_RE = re.compile(r"\b(2160p|1080p|720p|480p)\b", re.I)
 SIZE_RE = re.compile(r"([\d.]+)\s*(GiB|MiB|GB|MB)\b", re.I)
+YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
+
+# A 2.0 track is a permanent surround loss on an Apple TV -> Sonos chain: there
+# is no centre or surround content to recover, however good the codec is.
+# Only digits may precede: a dot is the release-name delimiter ("DDP.2.0"), so
+# excluding it here would miss the common case while still catching "12.0".
+STEREO_RE = re.compile(r"(?<!\d)2\.0(?!\d)")
+
+# Foreign-audio markers. Deliberately NOT including NORDiC/SKST: those keep the
+# original audio and are correctly tagged English (see home-infra lessons.md).
+LANG_RE = re.compile(
+    r"\b(truefrench|french|vff|vfq|vostfr|italian|ita|german|spanish"
+    r"|castellano|latino|dubbed|dublado|pt-?br|brazilian|por)\b",
+    re.I,
+)
+ENG_RE = re.compile(r"\b(eng|english)\b", re.I)
 
 
 @dataclass
@@ -68,21 +84,46 @@ def parse(text: str) -> list[Release]:
     return releases
 
 
-def score(r: Release) -> Release:
+def split_release(title: str) -> tuple[str, str]:
+    """Split a release name into (title part, tag part) at the year, falling back
+    to the resolution token.
+
+    Language tags only ever live in the tag part, so scanning only that half is
+    what stops "The.Italian.Job.2003.1080p..." from reading as an Italian dub.
+    If neither marker is present we return an empty tag part rather than guess --
+    a missed dub is cheaper than demoting a good release on a false positive.
+    """
+    m = YEAR_RE.search(title) or RES_RE.search(title)
+    if not m:
+        return title, ""
+    return title[: m.start()], title[m.start():]
+
+
+def words(text: str) -> set:
+    return {w.lower() for w in re.findall(r"[A-Za-z]{4,}", text)}
+
+
+def score(r: Release, expect: str = "") -> Release:
     t = re.sub(r"[\s._\-]+", "", r.title.lower())
     raw = r.title.lower()  # delimiters kept, for word-boundary token matches
     s = 0
     pros: list[str] = []
     cons: list[str] = []
 
-    if r.resolution == "2160p":
+    # 1080p is the sweet spot for THIS chain. The NAS (Atom C2538) has no hardware
+    # transcode, so anything that isn't Direct-Played stutters. 1080p H.264/HEVC
+    # Direct-Plays on *every* client and survives an Apple TV set to 1080p output,
+    # a weaker phone/browser, or a remote stream. 4K only Direct-Plays when the whole
+    # endpoint is truly 4K; the moment it isn't, the NAS is asked to do a 4K->1080p
+    # transcode it physically cannot keep up with. So we prefer 1080p over 4K.
+    if r.resolution == "1080p":
         s += 30
-        pros.append("4K")
-    elif r.resolution == "1080p":
-        s += 22
-        pros.append("1080p")
+        pros.append("1080p (universal Direct Play)")
+    elif r.resolution == "2160p":
+        s += 18
+        cons.append("4K (Direct Plays only if the endpoint is truly 4K, else NAS transcode)")
     elif r.resolution == "720p":
-        s += 8
+        s += 10
         pros.append("720p")
 
     if any(c in t for c in ("h265", "hevc", "x265")):
@@ -124,6 +165,35 @@ def score(r: Release) -> Release:
     if "aac" in t:
         s -= 2
         cons.append("AAC (no Dolby surround for Sonos)")
+
+    # A 2.0 track costs the surround field outright, which is the whole point of
+    # feeding a Sonos setup. Weighted heavier than the AAC penalty because a good
+    # codec carrying only two channels is still only two channels.
+    if STEREO_RE.search(raw):
+        s -= 10
+        cons.append("2.0 stereo (no surround for Sonos)")
+
+    # Language. The fallback chain is where this bites: when every clean English
+    # post is incomplete, the next candidate down is often a dub, and nothing
+    # else in this scorer would notice.
+    # A foreign tag alongside an English one is dual audio, not a dub: English is
+    # present, the risk is only which track plays by default. A foreign tag with
+    # no English anywhere is the real trap -- the release has no track you can use.
+    name_part, tag_part = split_release(r.title)
+    if LANG_RE.search(tag_part):
+        if ENG_RE.search(tag_part):
+            s -= 5
+            cons.append("dual audio (wrong default-track risk)")
+        else:
+            s -= 12
+            cons.append("non-original language (dub)")
+
+    # Standalone, a release name gives no way to tell a foreign retitle from the
+    # film you actually wanted -- "L'artista della truffa" looks like a perfectly
+    # good WEB-DL. Only checkable when the caller says what it is searching for.
+    if expect and (ew := words(expect)) and not (ew & words(name_part)):
+        s -= 25
+        cons.append("title mismatch (likely a foreign-language release)")
 
     # Apple TV 4K direct-plays 10-bit HEVC, so no 10-bit penalty anymore.
 
@@ -174,10 +244,24 @@ def read_input() -> str:
     return sys.stdin.read()
 
 
+def parse_args(argv: list) -> str:
+    """--title "The Movie" / --title=... -- the film you are actually searching
+    for, so a foreign retitle can be caught."""
+    for i, a in enumerate(argv):
+        if a == "--title" and i + 1 < len(argv):
+            return argv[i + 1]
+        if a.startswith("--title="):
+            return a.split("=", 1)[1]
+    return ""
+
+
 def main() -> None:
+    expect = parse_args(sys.argv[1:])
     print(f"Profile: {PROFILE_NAME}")
+    if expect:
+        print(f"Expecting: {expect}")
     text = read_input()
-    releases = [score(r) for r in parse(text)]
+    releases = [score(r, expect) for r in parse(text)]
     if not releases:
         print("No releases detected.")
         return

@@ -6,8 +6,9 @@ Default profile: **Plex on a Synology NAS → Apple TV 4K → Sonos**. The score
 
 ## Why
 
-The Apple TV 4K direct-plays almost everything (HEVC, 10-bit, HDR/Dolby Vision, H.264), so the NAS isn't the bottleneck — it just streams the file. The real constraints are at the ends of the chain:
+The NAS (an Atom C2538) has **no hardware transcode** — it can only *stream* a file, never re-encode it in real time. So the golden rule is: whatever you download must **Direct Play** on the endpoint, or it stutters. Three constraints follow:
 
+- **Resolution → 1080p is the sweet spot.** 1080p H.264/HEVC Direct-Plays on *every* client — the Apple TV, a phone, a browser, a remote stream, even an Apple TV whose output is set to 1080p. **4K only Direct-Plays when the entire endpoint is truly 4K;** the moment it isn't (1080p TV/output, a non-4K client, a bandwidth-capped remote session), Plex asks the transcode-less NAS to shrink 4K→1080p and it can't keep up. So the scorer now **prefers 1080p over 4K**.
 - **Audio → Sonos:** Sonos decodes Dolby (Dolby Digital / DD+ / DDP-Atmos), but **DTS, DTS-HD MA, TrueHD, and FLAC don't pass cleanly** through the Apple TV → Sonos hop — they downmix or drop surround. Prefer DDP/EAC3/AC3.
 - **Legacy video codecs:** the Apple TV can't hardware-decode **VC-1 or MPEG-2** (common on old BluRay/broadcast rips), which forces a heavy transcode or fails outright.
 
@@ -34,7 +35,18 @@ pbpaste | python3 which_vid.py
 
 # From a file
 python3 which_vid.py < listing.txt
+
+# Say which film you are searching for, so a foreign retitle can't win
+python3 which_vid.py --title "I Love You Phillip Morris"
 ```
+
+`--title` is worth using on older or well-travelled catalogue titles. Scoring a
+release name on its own cannot tell a foreign-language edition from the film you
+wanted — `L'artista.della.truffa.2010.1080p.WEB-DL.DD+.2.0.H.264` is a
+structurally excellent WEB-DL, and without `--title` it outranks every genuine
+English release of *I Love You Phillip Morris*. This is the same failure mode as
+the Quebec-French dub that once imported cleanly: a bad grab is rarely the first
+choice, it's the last one after the good options die.
 
 Paste the multi-line search output from your indexer UI. The script extracts release titles, infers resolution/codec/source/audio/size from the names, dedupes cross-indexer duplicates, scores each release, and prints a ranked **Top Picks** list plus an **Avoid** list.
 
@@ -56,21 +68,24 @@ Output:
 
 ```
 TOP PICKS
-  [ 67] Train.Dreams.2025.2160p.NF.WEB-DL.DDP5.1.Atmos.H.265-XEBEC-AsRequested
+  [ 55] Train.Dreams.2025.2160p.NF.WEB-DL.DDP5.1.Atmos.H.265-XEBEC-AsRequested
         2160p - 11.9 GiB
-        + 4K, HEVC, WEB-DL, Atmos (DDP), DDP/EAC3
+        + HEVC, WEB-DL, Atmos (DDP), DDP/EAC3
+        - 4K (Direct Plays only if the endpoint is truly 4K, else NAS transcode)
   ...
 
 AVOID
-  [ 34] Train.Dreams.2025.1080p.10bit.WEBRip.6CH.X265.HEVC-PSA
+  [ 42] Train.Dreams.2025.1080p.10bit.WEBRip.6CH.X265.HEVC-PSA
         - WEBRip, small 1080p
 ```
+
+(A great 4K WEB-DL still outscores a *poor* 1080p WEBRip — "1080p-first" is a tie-breaker that prefers 1080p when quality is otherwise comparable, not a hard ban on 4K. Swap in a solid 1080p WEB-DL and it wins outright.)
 
 ## Scoring
 
 | Signal | Effect |
 | --- | --- |
-| 2160p / 1080p / 720p | +30 / +22 / +8 |
+| 1080p / 2160p / 720p | +30 / +18 / +10 (1080p preferred — universal Direct Play; 4K flagged as endpoint-dependent) |
 | HEVC (H.265/x265) | +10 |
 | H.264 / x264 | +9 |
 | WEB-DL source | +15 |
@@ -81,6 +96,9 @@ AVOID
 | AC3 / Dolby Digital audio | +3 |
 | DTS / DTS-HD / TrueHD / FLAC | −8 (won't pass Apple TV → Sonos cleanly) |
 | AAC audio | −2 (no Dolby surround for Sonos) |
+| 2.0 stereo audio | −10 (surround is gone for good, whatever the codec) |
+| Dub tag (TRUEFRENCH / ITA / LATINO / CASTELLANO…) | −12 (NORDiC/SKST exempt — they keep original audio) |
+| Title mismatch vs `--title` | −25 (foreign retitle, e.g. *L'artista della truffa*) |
 | Legacy video (VC-1 / MPEG-2 / XviD / DivX) | −12 (Apple TV can't hardware-decode) |
 | Multi-audio (MULTI/DUAL/iTA-ENG) | −3 (wrong default track risk) |
 | SDR tag | label only (no HDR tone-mapping required) |
