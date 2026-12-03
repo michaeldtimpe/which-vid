@@ -47,12 +47,32 @@ STEREO_RE = re.compile(r"(?<!\d)2\.0(?!\d)")
 # original audio and are correctly tagged English (see home-infra lessons.md).
 LANG_RE = re.compile(
     r"\b(truefrench|french|vff|vfq|vostfr|italian|ita|german|spanish"
-    r"|castellano|latino|dubbed|dublado|pt-?br|brazilian|por)\b",
+    r"|castellano|latino|dubbed|dublado|pt-?br|brazilian|por"
+    r"|rus|russian|ukr|ukrainian|pl|pol|polish|lektor|dubbing"
+    r"|hindi|tamil|telugu|hun|hungarian|cze|czech|turkish)\b",
     re.I,
 )
 ENG_RE = re.compile(r"\b(eng|english)\b", re.I)
 # Language words that are never an episode title, so they count even in title case.
-UNAMBIGUOUS_LANG = {"truefrench", "vff", "vfq", "vostfr", "dubbed", "dublado"}
+UNAMBIGUOUS_LANG = {"truefrench", "vff", "vfq", "vostfr", "dubbed", "dublado", "lektor", "dubbing"}
+
+# Release groups that are dubbing studios. Their names carry no language tag, and
+# their releases often hold a foreign voice-over (sometimes as the default
+# track). Not proof: The IT Crowd LostFilm WEBRips checked 2026-12-03 were
+# English-only. So a match is a check-the-audio warning, lighter than a tagged
+# dub. Matched anywhere in the name ("-LostFilm", "LostFilm.TV") but not inside
+# a longer word. Add groups as they turn up.
+DUB_STUDIOS = {
+    "lostfilm": ("LostFilm", "Russian"),
+    "newstudio": ("NewStudio", "Russian"),
+    "hdrezka": ("HDRezka", "Russian"),
+    "jaskier": ("Jaskier", "Russian"),
+    "alexfilm": ("AlexFilm", "Russian"),
+    "baibako": ("BaibaKo", "Russian"),
+    "coldfilm": ("ColdFilm", "Russian"),
+    "ideafilm": ("IdeaFilm", "Russian"),
+}
+DUB_STUDIO_RE = re.compile(r"(?<![a-z])(" + "|".join(DUB_STUDIOS) + r")(?![a-z])", re.I)
 
 
 @dataclass
@@ -243,6 +263,12 @@ def score(r: Release, expect: str = "") -> Release:
         else:
             s -= 12
             cons.append("non-original language (dub)")
+
+    m = DUB_STUDIO_RE.search(r.title)
+    if m:
+        name, lang = DUB_STUDIOS[m.group(1).lower()]
+        s -= 6
+        cons.append(f"{name} is a {lang} dub studio (check the audio language after import)")
 
     # Standalone, a release name gives no way to tell a foreign retitle from the
     # film you actually wanted -- "L'artista della truffa" looks like a perfectly

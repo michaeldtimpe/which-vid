@@ -102,7 +102,8 @@ TOP PICKS
 | DTS / DTS-HD / TrueHD / FLAC | −8 (won't pass Apple TV → Sonos cleanly) |
 | AAC audio | −2 (no Dolby surround for Sonos) |
 | 2.0 stereo audio | −10 (surround is gone for good, whatever the codec) |
-| Dub tag (TRUEFRENCH / ITA / LATINO / CASTELLANO…) | −12 (NORDiC/SKST exempt — they keep original audio). On TV episodes the tag can sit between SxxEyy and the resolution (`S02E01.FRENCH.720p`); there only an all-caps tag or an unambiguous word like `Dubbed` counts, so an episode title such as `Italian.for.Beginners` doesn't |
+| Dub tag (TRUEFRENCH / ITA / LATINO / CASTELLANO / RUS / UKR / PL / Lektor / Hindi…) | −12 (NORDiC/SKST exempt — they keep original audio). On TV episodes the tag can sit between SxxEyy and the resolution (`S02E01.FRENCH.720p`); there only an all-caps tag or an unambiguous word like `Dubbed` counts, so an episode title such as `Italian.for.Beginners` doesn't |
+| Dub-studio release group (LostFilm, NewStudio, HDRezka, Jaskier, AlexFilm, BaibaKo, ColdFilm, IdeaFilm) | −6 and a check-the-audio warning: no language tag, but a foreign voice-over is common. Not proof (The IT Crowd LostFilm WEBRips were English-only), so lighter than a tagged dub. Extend `DUB_STUDIOS` as new ones turn up |
 | Title mismatch vs `--title` | −25 (foreign retitle, e.g. *L'artista della truffa*) |
 | Legacy video (VC-1 / MPEG-2 / XviD / DivX) | −12 (Apple TV can't hardware-decode) |
 | Multi-audio (MULTI/DUAL/iTA-ENG) | −3 (wrong default track risk) |

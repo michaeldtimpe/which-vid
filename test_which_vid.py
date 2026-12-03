@@ -93,5 +93,47 @@ class TestHevcPolicy(unittest.TestCase):
         self.assertNotIn("HEVC (Direct Play profile rejects it)", r.cons)
 
 
+class TestLanguageCoverage(unittest.TestCase):
+    def test_russian_tag_is_a_dub(self):
+        r = scored("Some.Film.2019.1080p.WEB-DL.RUS.DDP5.1.H.264-Group", 5.0)
+        self.assertIn("non-original language (dub)", r.cons)
+
+    def test_russian_plus_english_is_dual_audio(self):
+        r = scored("Some.Film.2019.1080p.WEB-DL.Rus.Eng.DDP5.1.H.264-Group", 5.0)
+        self.assertIn("dual audio (wrong default-track risk)", r.cons)
+
+    def test_polish_lektor_in_episode_region(self):
+        r = scored("Show.S01E01.Lektor.PL.1080p.WEB-DL.H.264-Group", 1.0)
+        self.assertIn("non-original language (dub)", r.cons)
+
+
+class TestDubStudioGroups(unittest.TestCase):
+    """Some release groups are dubbing studios: no language tag, foreign voice-over
+    is common. The IT Crowd LostFilm files checked 2026-12-03 were English-only,
+    so this is a check-the-audio warning, not the full dub penalty."""
+
+    LOSTFILM = "The.IT.Crowd.S01E02.Calamity.Jen.1080p.Webrip.AAC.2.0.h.264-Lostfilm"
+
+    def test_lostfilm_flagged(self):
+        r = scored(self.LOSTFILM, 1.18)
+        self.assertTrue(any(c.startswith("LostFilm is a Russian dub studio") for c in r.cons), r.cons)
+        self.assertNotIn("non-original language (dub)", r.cons)
+
+    def test_lostfilm_tv_spelling(self):
+        r = scored("Show.S01E01.1080p.WEBRip.LostFilm.TV.AAC.H.264", 1.0)
+        self.assertTrue(any(c.startswith("LostFilm") for c in r.cons), r.cons)
+
+    def test_warning_costs_less_than_a_tagged_dub(self):
+        warned = scored(self.LOSTFILM, 1.18)
+        clean = scored("The.IT.Crowd.S01E02.Calamity.Jen.1080p.Webrip.AAC.2.0.h.264-Other", 1.18)
+        dub = scored("The.IT.Crowd.S01E02.Calamity.Jen.RUS.1080p.Webrip.AAC.2.0.h.264-Other", 1.18)
+        self.assertGreater(clean.score, warned.score)
+        self.assertGreater(warned.score, dub.score)
+
+    def test_group_name_inside_a_word_is_not_matched(self):
+        r = scored("Coldfilmmakers.2020.1080p.WEB-DL.DDP5.1.H.264-NTb", 5.0)
+        self.assertFalse(any("dub studio" in c for c in r.cons), r.cons)
+
+
 if __name__ == "__main__":
     unittest.main()
