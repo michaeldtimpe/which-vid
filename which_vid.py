@@ -2,7 +2,7 @@
 """which-vid: paste a release list, get best picks for your Plex setup.
 
 Default profile: Plex on older Synology NAS -> Apple TV 4K.
-Prefers Direct Play candidates (HEVC/H.264 + DDP/Atmos, WEB-DL over WEBRip,
+Prefers Direct Play candidates (H.264 + DDP/Atmos; HEVC sinks, per the Radarr/Sonarr profile, WEB-DL over WEBRip,
 no surprise 10-bit/multi-audio that tends to force NAS transcoding).
 
 Usage:
@@ -21,6 +21,21 @@ PROFILE_NAME = "Plex (Synology NAS, no HW transcode) -> Apple TV 4K -> Sonos —
 RES_RE = re.compile(r"\b(2160p|1080p|720p|480p)\b", re.I)
 SIZE_RE = re.compile(r"([\d.]+)\s*(GiB|MiB|GB|MB)\b", re.I)
 YEAR_RE = re.compile(r"\b(?:19|20)\d{2}\b")
+# Any stated resolution, including odd ones (405p AMZN, 576p PAL). RES_RE stays
+# the four standard tiers because vid-fix imports it.
+ANY_RES_RE = re.compile(r"\b(\d{3,4})p\b", re.I)
+# A single TV episode (S01E01, s02e06). Season packs don't match.
+EP_RE = re.compile(r"\bs\d{1,2}e\d{1,3}", re.I)
+# Source/codec tokens: lets a release with no resolution in its name still be
+# recognised, and marks where an episode title ends and the tags begin.
+MARKER_RE = re.compile(
+    r"\b(web-?dl|webrip|web|dvdrip|dvd|bdrip|bluray|hdtv|sdtv|x264|x265|h\.?264"
+    r"|h\.?265|hevc|xvid|divx)\b",
+    re.I,
+)
+# Matched with a trailing guard so "HEVC10bit" counts but a group named
+# "hevcFan" does not.
+HEVC_RE = re.compile(r"\b(?:h\.?265|x265|hevc)(?![a-z])", re.I)
 
 # A 2.0 track is a permanent surround loss on an Apple TV -> Sonos chain: there
 # is no centre or surround content to recover, however good the codec is.
@@ -36,6 +51,8 @@ LANG_RE = re.compile(
     re.I,
 )
 ENG_RE = re.compile(r"\b(eng|english)\b", re.I)
+# Language words that are never an episode title, so they count even in title case.
+UNAMBIGUOUS_LANG = {"truefrench", "vff", "vfq", "vostfr", "dubbed", "dublado"}
 
 
 @dataclass
@@ -58,10 +75,15 @@ def parse_size(line: str) -> float:
 
 def looks_like_title(line: str) -> bool:
     line = line.strip()
-    if not RES_RE.search(line):
-        return False
     # release titles are dot-separated; 4+ dots filters out prose
-    return line.count(".") >= 4
+    if line.count(".") < 4:
+        return False
+    if RES_RE.search(line):
+        return True
+    # No standard resolution (405p, or none stated, as on many SD and
+    # streaming-service TV releases): accept only a single whitespace-free token
+    # carrying a source/codec marker, so size and prose lines stay out.
+    return not re.search(r"\s", line) and bool(ANY_RES_RE.search(line) or MARKER_RE.search(line))
 
 
 def parse(text: str) -> list[Release]:
@@ -72,7 +94,8 @@ def parse(text: str) -> list[Release]:
         if not looks_like_title(line):
             continue
         r = Release(title=line)
-        r.resolution = RES_RE.search(line).group(1).lower()
+        m = RES_RE.search(line) or ANY_RES_RE.search(line)
+        r.resolution = m.group(0).lower() if m else ""
         # size is usually on the next non-title line within a few lines
         for j in range(i + 1, min(i + 4, len(lines))):
             if not looks_like_title(lines[j]) and SIZE_RE.search(lines[j]):
@@ -93,10 +116,35 @@ def split_release(title: str) -> tuple[str, str]:
     If neither marker is present we return an empty tag part rather than guess --
     a missed dub is cheaper than demoting a good release on a false positive.
     """
-    m = YEAR_RE.search(title) or RES_RE.search(title)
-    if not m:
+    starts = [m.start() for m in (YEAR_RE.search(title), EP_RE.search(title)) if m]
+    if not starts:
+        m = ANY_RES_RE.search(title)
+        starts = [m.start()] if m else []
+    if not starts:
         return title, ""
-    return title[: m.start()], title[m.start():]
+    cut = min(starts)
+    return title[:cut], title[cut:]
+
+
+def language_tags(tag_part: str) -> list[str]:
+    """Foreign-language tags in the part of a release name after the title.
+
+    On a TV episode the episode title sits between SxxEyy and the resolution or
+    source, and a dub tag can sit there too ("S02E01.FRENCH.720p"). An episode
+    title can also contain a language word ("S04E04.Italian.for.Beginners"). In
+    that stretch only an all-caps tag, or one that is never a title word, counts.
+    """
+    ep = EP_RE.search(tag_part)
+    if not ep:
+        return LANG_RE.findall(tag_part)
+    rest = tag_part[ep.end():]
+    m = ANY_RES_RE.search(rest) or MARKER_RE.search(rest)
+    episode_title, tail = (rest[: m.start()], rest[m.start():]) if m else (rest, "")
+    hits = LANG_RE.findall(tail)
+    for w in re.findall(r"[A-Za-z-]+", episode_title):
+        if LANG_RE.fullmatch(w) and (w.isupper() or w.lower() in UNAMBIGUOUS_LANG):
+            hits.append(w)
+    return hits
 
 
 def words(text: str) -> set:
@@ -125,10 +173,18 @@ def score(r: Release, expect: str = "") -> Release:
     elif r.resolution == "720p":
         s += 10
         pros.append("720p")
+    elif r.resolution:
+        cons.append("SD (below 720p)")
+    else:
+        cons.append("resolution not stated (likely SD)")
 
-    if any(c in t for c in ("h265", "hevc", "x265")):
-        s += 10
-        pros.append("HEVC")
+    # HEVC: the Radarr/Sonarr "Direct Play (1080p)" profile scores it -10000
+    # (decided 2026-07-28: the profile is the authority). The Apple TV plays it,
+    # but any other client makes the NAS transcode. Sink it below every non-HEVC
+    # option so which-vid never recommends a grab the profile would refuse.
+    if HEVC_RE.search(raw):
+        s -= 40
+        cons.append("HEVC (Direct Play profile rejects it)")
     elif any(c in t for c in ("h264", "x264")):
         s += 9
         pros.append("H.264")
@@ -180,7 +236,7 @@ def score(r: Release, expect: str = "") -> Release:
     # present, the risk is only which track plays by default. A foreign tag with
     # no English anywhere is the real trap -- the release has no track you can use.
     name_part, tag_part = split_release(r.title)
-    if LANG_RE.search(tag_part):
+    if language_tags(tag_part):
         if ENG_RE.search(tag_part):
             s -= 5
             cons.append("dual audio (wrong default-track risk)")
@@ -207,6 +263,12 @@ def score(r: Release, expect: str = "") -> Release:
         s -= 12
         cons.append("legacy video codec (Apple TV can't decode)")
 
+    # An upscale (AI or otherwise) of an SD source labelled 1080p: bigger file,
+    # invented detail, and it outranks an honest SD release on resolution alone.
+    if re.search(r"\bupscal", raw):
+        s -= 20
+        cons.append("upscale (no real detail added)")
+
     if "sdr" in t:
         pros.append("SDR (no HDR remap)")
 
@@ -218,7 +280,10 @@ def score(r: Release, expect: str = "") -> Release:
             s -= 3
             cons.append("very large")
     elif r.resolution == "1080p":
-        if 0 < r.size_gb < 2.5:
+        # A 1080p TV episode is commonly 0.5-1.5 GiB; the 2.5 GiB floor is a
+        # feature-length one and flagged every episode.
+        floor = 0.4 if EP_RE.search(raw) else 2.5
+        if 0 < r.size_gb < floor:
             s -= 2
             cons.append("small 1080p")
 
