@@ -36,6 +36,9 @@ MARKER_RE = re.compile(
 # Matched with a trailing guard so "HEVC10bit" counts but a group named
 # "hevcFan" does not.
 HEVC_RE = re.compile(r"\b(?:h\.?265|x265|hevc)(?![a-z])", re.I)
+# AV1: the Direct Play profile scores it -10000 like HEVC, and the NAS has no hardware
+# transcode to fall back on. Lookarounds, not \b, so "SAV1OR" doesn't match.
+AV1_RE = re.compile(r"(?<![a-z0-9])av1(?![a-z0-9])", re.I)
 
 # A 2.0 track is a permanent surround loss on an Apple TV -> Sonos chain: there
 # is no centre or surround content to recover, however good the codec is.
@@ -205,6 +208,9 @@ def score(r: Release, expect: str = "") -> Release:
     if HEVC_RE.search(raw):
         s -= 40
         cons.append("HEVC (Direct Play profile rejects it)")
+    elif AV1_RE.search(raw):
+        s -= 40
+        cons.append("AV1 (Direct Play profile rejects it)")
     elif any(c in t for c in ("h264", "x264")):
         s += 9
         pros.append("H.264")

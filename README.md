@@ -92,6 +92,7 @@ TOP PICKS
 | 1080p / 2160p / 720p | +30 / +18 / +10 (1080p preferred — universal Direct Play; 4K flagged as endpoint-dependent) |
 | Below 720p (480p, 405p, 576p) or no resolution stated | 0, flagged as SD |
 | HEVC (H.265/x265) | −40 (the Radarr/Sonarr Direct Play profile scores it −10000; the profile is the authority) |
+| AV1 | −40 (same profile rule as HEVC, and the NAS has no hardware transcode to fall back on) |
 | H.264 / x264 | +9 |
 | WEB-DL source | +15 |
 | WEBRip source | +4 |

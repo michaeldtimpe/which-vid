@@ -93,6 +93,24 @@ class TestHevcPolicy(unittest.TestCase):
         self.assertNotIn("HEVC (Direct Play profile rejects it)", r.cons)
 
 
+class TestAv1Policy(unittest.TestCase):
+    """Profile 7 scores AV1 -10000 like HEVC, and the NAS can't transcode it in hardware.
+    Fixture: the only 1080p Dolby result for The End of the Tour (2026-12-05) ranked first."""
+
+    AV1 = "The.End.of.the.Tour.2015.1080p.NF.WEB-DL.DDP5.1.AV1-Saon"
+
+    def test_av1_flagged(self):
+        self.assertIn("AV1 (Direct Play profile rejects it)", scored(self.AV1, 3.9).cons)
+
+    def test_av1_ranks_below_720p_h264(self):
+        avc = scored("The.End.of.the.Tour.2015.720p.WEB-DL.DD5.1.H264-RARBG", 3.7)
+        self.assertGreater(avc.score, scored(self.AV1, 3.9).score)
+
+    def test_av1_not_matched_inside_words(self):
+        r = scored("Film.2020.1080p.WEB-DL.DDP5.1.H.264-SAV1OR", 5.0)
+        self.assertNotIn("AV1 (Direct Play profile rejects it)", r.cons)
+
+
 class TestLanguageCoverage(unittest.TestCase):
     def test_russian_tag_is_a_dub(self):
         r = scored("Some.Film.2019.1080p.WEB-DL.RUS.DDP5.1.H.264-Group", 5.0)
